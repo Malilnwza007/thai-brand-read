@@ -112,7 +112,7 @@ if "result" in st.session_state:
         )
 
     df = df.rename(columns=COLUMN_NAMES)
-   st.dataframe(df, width="stretch", hide_index=True)
+    
     st.download_button(
         "⬇️ ดาวน์โหลดผล (CSV)",
         df.to_csv(index=False).encode("utf-8-sig"),  # utf-8-sig ให้ Excel เปิดภาษาไทยไม่เพี้ยน
