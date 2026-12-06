@@ -2,14 +2,28 @@ import json
 import pandas as pd
 import streamlit as st
 from google import genai
+from pydantic import BaseModel
 
 st.set_page_config(page_title="Thai Brand Reader", page_icon="🔤", layout="wide")
 
 st.title("🔤 Thai Brand Reader")
 st.caption("ถอดชื่อแบรนด์ไทยที่เขียนด้วยอักษรโรมัน กลับเป็นอักษรไทยและคำอ่านที่ถูกต้อง | จัดทำโดย สรัลชนา ฉัตรกังวาลชัย 6840239522")
 
-MODEL = "gemini-3.5-flash-lite"  # ถ้า error เรื่องชื่อโมเดล ให้เช็กชื่อที่ใช้ได้ใน AI Studio
+MODEL = "gemini-3.5-flash-lite"
 MAX_BRANDS = 30
+
+
+class BrandResult(BaseModel):
+    brand: str
+    thai_spelling: str
+    reading: str
+    syllables: str
+    romanization_system: str
+    origin: str
+    meaning: str
+    note: str
+    confidence: str
+
 
 PROMPT = """คุณเป็นนักภาษาศาสตร์ภาษาไทยที่เชี่ยวชาญการถอดอักษรโรมันกลับเป็นอักษรไทย (reverse transliteration)
 ด้านล่างคือรายชื่อแบรนด์สัญชาติไทยที่เขียนด้วยอักษรโรมัน
@@ -27,8 +41,8 @@ PROMPT = """คุณเป็นนักภาษาศาสตร์ภา�
 กฎสำคัญ
 - ถ้าไม่แน่ใจหรือไม่รู้จักแบรนด์นี้ ให้ตอบ confidence เป็น "low" และบอกในช่อง note ห้ามแต่งที่มาหรือความหมายขึ้นเอง
 - ถ้าชื่อที่ให้มาไม่ใช่แบรนด์ไทย ให้ใส่ note ว่า "ไม่น่าใช่แบรนด์ไทย" และ confidence เป็น "low"
-- ตอบเป็น JSON array เท่านั้น ไม่มีข้อความอื่น
-- keys ของแต่ละ object: brand, thai_spelling, reading, syllables, romanization_system, origin, meaning, note, confidence
+- ห้ามใช้เครื่องหมายคำพูดคู่ภายในข้อความของแต่ละช่อง ให้ใช้เครื่องหมายคำพูดเดี่ยวแทน
+- ตอบเป็น JSON array เท่านั้น ไม่มีข้อความอื่น ลำดับเท่ากับ input
 
 รายชื่อแบรนด์:
 {brands}
@@ -51,13 +65,23 @@ CONF_ORDER = {"high": 0, "medium": 1, "low": 2}
 def analyze(brands):
     client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
     prompt = PROMPT.replace("{brands}", json.dumps(brands, ensure_ascii=False))
-    resp = client.models.generate_content(
-        model=MODEL,
-        contents=prompt,
-        config={"response_mime_type": "application/json", "temperature": 0.2},
-    )
-    text = resp.text.strip().removeprefix("```json").removesuffix("```").strip()
-    return pd.DataFrame(json.loads(text))
+    last_error = None
+    for _ in range(3):  # ลองใหม่ได้ 3 ครั้ง ถ้า AI ตอบ JSON เพี้ยน
+        try:
+            resp = client.models.generate_content(
+                model=MODEL,
+                contents=prompt,
+                config={
+                    "response_mime_type": "application/json",
+                    "response_schema": list[BrandResult],
+                    "temperature": 0.2,
+                },
+            )
+            text = resp.text.strip().removeprefix("```json").removesuffix("```").strip()
+            return pd.DataFrame(json.loads(text))
+        except json.JSONDecodeError as e:
+            last_error = e
+    raise last_error
 
 
 with st.sidebar:
@@ -112,7 +136,7 @@ if "result" in st.session_state:
         )
 
     df = df.rename(columns=COLUMN_NAMES)
-    
+    st.dataframe(df, width="stretch", hide_index=True)
     st.download_button(
         "⬇️ ดาวน์โหลดผล (CSV)",
         df.to_csv(index=False).encode("utf-8-sig"),  # utf-8-sig ให้ Excel เปิดภาษาไทยไม่เพี้ยน
